@@ -1,0 +1,635 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>블록 줄 지우기</title>
+<style>
+  :root{
+    --bg:#0f1220; --panel:#181c30; --line:#272c48; --text:#e8eaf6; --muted:#8a90b2; --accent:#7c9cff;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  html,body{height:100%}
+  body{
+    background:radial-gradient(circle at 50% 0%, #1d2244 0%, var(--bg) 70%);
+    color:var(--text);
+    font-family:-apple-system,BlinkMacSystemFont,"Apple SD Gothic Neo","Malgun Gothic","Noto Sans KR",sans-serif;
+    display:flex;align-items:center;justify-content:center;
+    overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none;
+    -webkit-tap-highlight-color:transparent;
+  }
+  .game{
+    display:grid;gap:16px;
+    grid-template-columns:auto auto auto;
+    grid-template-areas:"left board right" "ctrl ctrl ctrl";
+    align-items:start;justify-content:center;
+  }
+  .side{display:flex;flex-direction:column;gap:10px;width:124px}
+  .side.left{grid-area:left}
+  .side.right{grid-area:right}
+  .box{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:10px}
+  .label{font-size:11px;letter-spacing:.06em;color:var(--muted);margin-bottom:6px}
+  .value{font-size:22px;font-weight:700;font-variant-numeric:tabular-nums}
+  .value.small{font-size:17px}
+  canvas{display:block}
+  .board-wrap{grid-area:board;position:relative}
+  #board{background:#0a0d18;border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 40px rgba(0,0,0,.45)}
+  .overlay{
+    position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:16px;background:rgba(10,13,24,.86);border-radius:10px;text-align:center;padding:22px;
+    backdrop-filter:blur(2px);
+  }
+  .overlay.hidden{display:none}
+  .overlay h1{font-size:26px;letter-spacing:-.02em}
+  .overlay p{color:var(--muted);font-size:14px;line-height:1.7}
+  .overlay p b{color:var(--text)}
+  .primary{
+    background:var(--accent);color:#0b0f1f;border:none;border-radius:999px;
+    padding:12px 30px;font-size:16px;font-weight:700;cursor:pointer;font-family:inherit;
+  }
+  .primary:active{transform:scale(.97)}
+  .toast{
+    position:absolute;left:0;right:0;top:38%;text-align:center;pointer-events:none;
+    font-size:26px;font-weight:800;color:#fff;opacity:0;
+    text-shadow:0 2px 12px rgba(124,156,255,.8);
+  }
+  .toast small{font-size:15px;font-weight:600;color:#ffd43b}
+  .toast.show{animation:pop 1s ease-out forwards}
+  @keyframes pop{
+    0%{opacity:0;transform:translateY(10px) scale(.9)}
+    15%{opacity:1;transform:translateY(0) scale(1.05)}
+    70%{opacity:1;transform:translateY(-8px) scale(1)}
+    100%{opacity:0;transform:translateY(-20px) scale(1)}
+  }
+  .keys{font-size:12px;color:var(--muted);line-height:1.9;padding:4px 2px}
+  .keys b{color:var(--text);font-weight:600}
+
+  .controls{
+    grid-area:ctrl;display:none;
+    grid-template-columns:repeat(4,1fr);gap:8px;width:100%;max-width:420px;justify-self:center;
+  }
+  .controls button{
+    height:58px;border-radius:14px;border:1px solid var(--line);background:var(--panel);
+    color:var(--text);font-size:22px;font-family:inherit;touch-action:none;cursor:pointer;
+  }
+  .controls button.txt{font-size:14px;font-weight:600}
+  .controls button.on{background:#2a3160;border-color:var(--accent)}
+  .controls button.drop{background:#2b3570}
+
+  body.touch .controls{display:grid}
+  body.touch .keys{display:none}
+
+  @media (max-width:640px){
+    .game{
+      gap:8px;
+      grid-template-columns:auto 84px;
+      grid-template-areas:"board left" "board right" "ctrl ctrl";
+    }
+    .side{width:84px;gap:6px}
+    .box{padding:7px 8px;border-radius:10px}
+    .label{font-size:10px;margin-bottom:3px}
+    .value{font-size:16px}
+    .value.small{font-size:13px}
+    .overlay h1{font-size:21px}
+    .overlay p{font-size:13px}
+    .controls button{height:54px}
+  }
+</style>
+</head>
+<body>
+<div class="game">
+  <aside class="side left">
+    <div class="box"><div class="label">보관</div><canvas id="hold"></canvas></div>
+    <div class="box"><div class="label">점수</div><div class="value" id="score">0</div></div>
+    <div class="box"><div class="label">최고 점수</div><div class="value small" id="best">0</div></div>
+    <div class="keys">
+      <b>← →</b> 이동<br>
+      <b>↓</b> 빨리 내리기<br>
+      <b>↑ · X</b> 회전<br>
+      <b>Z</b> 반대 회전<br>
+      <b>Space</b> 바로 떨어뜨리기<br>
+      <b>C</b> 보관<br>
+      <b>P</b> 일시정지
+    </div>
+  </aside>
+
+  <div class="board-wrap">
+    <canvas id="board"></canvas>
+    <div id="toast" class="toast"></div>
+    <div id="overlay" class="overlay">
+      <h1 id="ovTitle">블록 줄 지우기</h1>
+      <p id="ovText">블록을 돌리고 옮겨서<br>가로 한 줄을 빈칸 없이 채우면<br>그 줄이 사라져요.<br><br>10줄마다 레벨이 오르고 빨라집니다.<br>판을 누르면 블록이 회전해요.</p>
+      <button id="ovBtn" class="primary">시작</button>
+    </div>
+  </div>
+
+  <aside class="side right">
+    <div class="box"><div class="label">다음</div><canvas id="next"></canvas></div>
+    <div class="box"><div class="label">레벨</div><div class="value" id="level">1</div></div>
+    <div class="box"><div class="label">지운 줄</div><div class="value" id="lines">0</div></div>
+  </aside>
+
+  <div class="controls">
+    <button class="txt" data-act="hold">보관</button>
+    <button class="txt" data-act="pause">멈춤</button>
+    <button data-act="rotL" aria-label="반대 회전">↺</button>
+    <button data-act="rotR" aria-label="회전">↻</button>
+    <button data-act="left" aria-label="왼쪽">←</button>
+    <button data-act="down" aria-label="빨리 내리기">↓</button>
+    <button data-act="right" aria-label="오른쪽">→</button>
+    <button class="txt drop" data-act="drop">떨어뜨리기</button>
+  </div>
+</div>
+
+<script>
+(() => {
+  'use strict';
+
+  // ===== 설정 =====
+  const COLS = 10, ROWS = 20;
+  const SHAPES = {
+    I: [[0,0,0,0],[1,1,1,1],[0,0,0,0],[0,0,0,0]],
+    J: [[1,0,0],[1,1,1],[0,0,0]],
+    L: [[0,0,1],[1,1,1],[0,0,0]],
+    O: [[1,1],[1,1]],
+    S: [[0,1,1],[1,1,0],[0,0,0]],
+    T: [[0,1,0],[1,1,1],[0,0,0]],
+    Z: [[1,1,0],[0,1,1],[0,0,0]]
+  };
+  const COLORS = { I:'#3fd0e8', J:'#5b7cfa', L:'#ff9f43', O:'#ffd43b', S:'#4cd27a', T:'#b57cf5', Z:'#ff6b6b' };
+  const LINE_SCORE = [0, 100, 300, 500, 800];
+  const LOCK_DELAY = 500;   // 바닥에 닿은 뒤 고정까지 여유(ms)
+  const MAX_RESETS = 15;    // 바닥에서 움직여 고정을 미룰 수 있는 횟수
+  const DAS_DELAY = 160;    // 좌우 키를 누르고 있을 때 연속 이동 시작까지
+  const DAS_RATE = 45;      // 연속 이동 간격
+  const SOFT_RATE = 35;     // 빨리 내리기 간격
+  const CLEAR_TIME = 200;   // 줄 지우기 번쩍임 시간
+  const BEST_KEY = 'lineBlocksBest';
+
+  // ===== 요소 =====
+  const $ = id => document.getElementById(id);
+  const boardCv = $('board'), holdCv = $('hold'), nextCv = $('next');
+  const bctx = boardCv.getContext('2d'), hctx = holdCv.getContext('2d'), nctx = nextCv.getContext('2d');
+  const overlay = $('overlay'), ovTitle = $('ovTitle'), ovText = $('ovText'), ovBtn = $('ovBtn');
+  const toastEl = $('toast');
+  const hud = { score: $('score'), best: $('best'), level: $('level'), lines: $('lines') };
+
+  // ===== 상태 =====
+  let cell = 30, dpr = 1;
+  let holdW = 100, holdH = 70, nextW = 100, nextH = 200;
+  let board, cur, bag, queue, holdType, canHold, score, lines, level;
+  let best = 0;
+  let state = 'ready'; // ready | playing | paused | clearing | over
+  let dropAcc = 0, lockTimer = 0, lockResets = 0, clearRows = [], clearTimer = 0, softHeld = false;
+  const held = { left: false, right: false };
+  const das = { dir: 0, t: 0, charged: false };
+
+  try { best = parseInt(localStorage.getItem(BEST_KEY) || '0', 10) || 0; } catch (e) {}
+
+  // ===== 기본 도구 =====
+  function forCells(m, fn) {
+    for (let r = 0; r < m.length; r++)
+      for (let c = 0; c < m[r].length; c++)
+        if (m[r][c]) fn(r, c);
+  }
+
+  function collide(m, x, y) {
+    for (let r = 0; r < m.length; r++) {
+      for (let c = 0; c < m[r].length; c++) {
+        if (!m[r][c]) continue;
+        const nx = x + c, ny = y + r;
+        if (nx < 0 || nx >= COLS || ny >= ROWS) return true;
+        if (ny >= 0 && board[ny][nx]) return true;
+      }
+    }
+    return false;
+  }
+
+  function rotateMatrix(m, dir) {
+    const n = m.length;
+    const res = Array.from({ length: n }, () => Array(n).fill(0));
+    for (let r = 0; r < n; r++)
+      for (let c = 0; c < n; c++) {
+        if (dir > 0) res[c][n - 1 - r] = m[r][c];
+        else res[n - 1 - c][r] = m[r][c];
+      }
+    return res;
+  }
+
+  // 7개 블록을 섞어서 한 번씩 나오게 (같은 블록이 너무 오래 안 나오는 일 방지)
+  function fillQueue() {
+    while (queue.length < 3) {
+      if (!bag.length) {
+        const b = Object.keys(SHAPES);
+        for (let i = b.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [b[i], b[j]] = [b[j], b[i]];
+        }
+        bag = b;
+      }
+      queue.push(bag.shift());
+    }
+  }
+  function takeNext() { const t = queue.shift(); fillQueue(); return t; }
+
+  function gravity() { return Math.max(50, 1000 * Math.pow(0.8, level - 1)); }
+
+  // ===== 게임 흐름 =====
+  function reset() {
+    board = Array.from({ length: ROWS }, () => Array(COLS).fill(null));
+    bag = []; queue = []; holdType = null; canHold = true;
+    score = 0; lines = 0; level = 1; softHeld = false;
+    clearRows = [];
+    fillQueue();
+    spawn(takeNext());
+  }
+
+  function spawn(type) {
+    const m = SHAPES[type].map(r => r.slice());
+    cur = { type, m, x: Math.floor((COLS - m[0].length) / 2), y: type === 'I' ? -1 : 0 };
+    dropAcc = 0; lockTimer = 0; lockResets = 0;
+    if (collide(cur.m, cur.x, cur.y)) { gameOver(); return false; }
+    return true;
+  }
+
+  function onMoved() {
+    if (collide(cur.m, cur.x, cur.y + 1) && lockResets < MAX_RESETS) {
+      lockTimer = 0; lockResets++;
+    }
+  }
+
+  function move(dx) {
+    if (!collide(cur.m, cur.x + dx, cur.y)) { cur.x += dx; onMoved(); return true; }
+    return false;
+  }
+
+  function tryRotate(dir) {
+    if (cur.type === 'O') return;
+    const m = rotateMatrix(cur.m, dir);
+    // 벽이나 블록에 막히면 살짝 옆/위로 밀어서 다시 시도
+    const kicks = [[0,0],[-1,0],[1,0],[0,-1],[-2,0],[2,0],[-1,-1],[1,-1]];
+    for (const [dx, dy] of kicks) {
+      if (!collide(m, cur.x + dx, cur.y + dy)) {
+        cur.m = m; cur.x += dx; cur.y += dy; onMoved();
+        return;
+      }
+    }
+  }
+
+  function hardDrop() {
+    let n = 0;
+    while (!collide(cur.m, cur.x, cur.y + 1)) { cur.y++; n++; }
+    score += n * 2;
+    lock();
+  }
+
+  function doHold() {
+    if (!canHold) return;
+    const t = cur.type;
+    if (holdType) { const h = holdType; holdType = t; spawn(h); }
+    else { holdType = t; spawn(takeNext()); }
+    canHold = false;
+  }
+
+  function lock() {
+    let above = false;
+    forCells(cur.m, (r, c) => {
+      const y = cur.y + r, x = cur.x + c;
+      if (y < 0) above = true; else board[y][x] = cur.type;
+    });
+    if (above) { gameOver(); return; }
+    canHold = true;
+    const full = [];
+    for (let y = 0; y < ROWS; y++) if (board[y].every(v => v)) full.push(y);
+    if (full.length) { clearRows = full; clearTimer = 0; state = 'clearing'; }
+    else spawn(takeNext());
+  }
+
+  function finishClear() {
+    const n = clearRows.length;
+    board = board.filter((_, y) => !clearRows.includes(y));
+    while (board.length < ROWS) board.unshift(Array(COLS).fill(null));
+    clearRows = [];
+    const prevLevel = level;
+    lines += n;
+    score += LINE_SCORE[n] * prevLevel;
+    level = Math.floor(lines / 10) + 1;
+    const msgs = ['', '한 줄!', '두 줄!', '세 줄!', '네 줄! 대박!'];
+    toast(level > prevLevel ? `${msgs[n]}<br><small>레벨 ${level}!</small>` : msgs[n]);
+    state = 'playing';
+    spawn(takeNext());
+  }
+
+  function update(dt) {
+    if (collide(cur.m, cur.x, cur.y + 1)) {
+      lockTimer += dt;
+      if (lockTimer >= LOCK_DELAY) lock();
+      return;
+    }
+    lockTimer = 0;
+    const iv = softHeld ? Math.min(SOFT_RATE, gravity()) : gravity();
+    dropAcc += dt;
+    while (dropAcc >= iv) {
+      dropAcc -= iv;
+      if (collide(cur.m, cur.x, cur.y + 1)) { dropAcc = 0; break; }
+      cur.y++;
+      if (softHeld) score += 1;
+    }
+  }
+
+  function updateDAS(dt) {
+    if (!das.dir) return;
+    das.t += dt;
+    if (!das.charged) {
+      if (das.t >= DAS_DELAY) { das.charged = true; das.t -= DAS_DELAY; move(das.dir); }
+    }
+    if (das.charged) {
+      while (das.t >= DAS_RATE) { das.t -= DAS_RATE; move(das.dir); }
+    }
+  }
+
+  function start() {
+    reset();
+    state = 'playing';
+    hideOverlay();
+    ovBtn.blur();
+  }
+
+  function togglePause() {
+    if (state === 'playing') {
+      state = 'paused';
+      releaseAll();
+      showOverlay('일시정지', '잠시 쉬어가요.', '계속하기');
+    } else if (state === 'paused') {
+      state = 'playing';
+      hideOverlay();
+      ovBtn.blur();
+    }
+  }
+
+  function gameOver() {
+    state = 'over';
+    releaseAll();
+    if (score > best) {
+      best = score;
+      try { localStorage.setItem(BEST_KEY, String(best)); } catch (e) {}
+    }
+    showOverlay('게임 끝',
+      `점수 <b>${score.toLocaleString()}</b> · 지운 줄 <b>${lines}</b><br>최고 점수 ${best.toLocaleString()}`,
+      '다시 하기');
+  }
+
+  function releaseAll() {
+    held.left = held.right = false;
+    das.dir = 0; softHeld = false;
+    document.querySelectorAll('.controls button.on').forEach(b => b.classList.remove('on'));
+  }
+
+  function showOverlay(title, html, btn) {
+    ovTitle.textContent = title; ovText.innerHTML = html; ovBtn.textContent = btn;
+    overlay.classList.remove('hidden');
+  }
+  function hideOverlay() { overlay.classList.add('hidden'); }
+
+  function toast(html) {
+    toastEl.innerHTML = html;
+    toastEl.classList.remove('show');
+    void toastEl.offsetWidth;
+    toastEl.classList.add('show');
+  }
+
+  // ===== 입력 =====
+  function actDown(a) {
+    if (a === 'enter') {
+      if (state === 'ready' || state === 'over') start();
+      else if (state === 'paused') togglePause();
+      return;
+    }
+    if (a === 'pause') { togglePause(); return; }
+    if (a === 'left' || a === 'right') {
+      held[a] = true;
+      const d = a === 'left' ? -1 : 1;
+      das.dir = d; das.t = 0; das.charged = false;
+      if (state === 'playing') move(d);
+      return;
+    }
+    if (a === 'down') { softHeld = true; return; }
+    if (state !== 'playing') return;
+    if (a === 'rotR') tryRotate(1);
+    else if (a === 'rotL') tryRotate(-1);
+    else if (a === 'drop') hardDrop();
+    else if (a === 'hold') doHold();
+  }
+
+  function actUp(a) {
+    if (a === 'left' || a === 'right') {
+      held[a] = false;
+      const other = a === 'left' ? 'right' : 'left';
+      if (held[other]) { das.dir = other === 'left' ? -1 : 1; das.t = 0; das.charged = false; }
+      else das.dir = 0;
+    } else if (a === 'down') {
+      softHeld = false;
+    }
+  }
+
+  const KEYMAP = {
+    ArrowLeft: 'left', ArrowRight: 'right', ArrowDown: 'down',
+    ArrowUp: 'rotR', KeyX: 'rotR', KeyZ: 'rotL', ControlLeft: 'rotL',
+    Space: 'drop', KeyC: 'hold', ShiftLeft: 'hold', ShiftRight: 'hold',
+    KeyP: 'pause', Escape: 'pause', Enter: 'enter', NumpadEnter: 'enter'
+  };
+  document.addEventListener('keydown', e => {
+    const a = KEYMAP[e.code];
+    if (!a) return;
+    e.preventDefault();
+    if (e.repeat) return;
+    actDown(a);
+  });
+  document.addEventListener('keyup', e => {
+    const a = KEYMAP[e.code];
+    if (a) actUp(a);
+  });
+
+  document.querySelectorAll('[data-act]').forEach(btn => {
+    const a = btn.dataset.act;
+    btn.addEventListener('pointerdown', e => {
+      e.preventDefault();
+      try { btn.setPointerCapture(e.pointerId); } catch (err) {}
+      btn.classList.add('on');
+      actDown(a);
+    });
+    const up = () => {
+      if (!btn.classList.contains('on')) return;
+      btn.classList.remove('on');
+      actUp(a);
+    };
+    btn.addEventListener('pointerup', up);
+    btn.addEventListener('pointercancel', up);
+    btn.addEventListener('lostpointercapture', up);
+    btn.addEventListener('contextmenu', e => e.preventDefault());
+  });
+
+  boardCv.addEventListener('pointerdown', () => { if (state === 'playing') tryRotate(1); });
+  ovBtn.addEventListener('click', () => { if (state === 'paused') togglePause(); else start(); });
+  window.addEventListener('blur', releaseAll);
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden && state === 'playing') togglePause();
+  });
+
+  // ===== 그리기 =====
+  function roundRectPath(ctx, x, y, w, h, r) {
+    ctx.beginPath();
+    ctx.moveTo(x + r, y);
+    ctx.lineTo(x + w - r, y); ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+    ctx.lineTo(x + w, y + h - r); ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+    ctx.lineTo(x + r, y + h); ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+    ctx.lineTo(x, y + r); ctx.quadraticCurveTo(x, y, x + r, y);
+    ctx.closePath();
+  }
+
+  function drawCell(ctx, px, py, s, color, ghost) {
+    const p = Math.max(1, s * 0.05), r = Math.max(2, s * 0.18);
+    roundRectPath(ctx, px + p, py + p, s - 2 * p, s - 2 * p, r);
+    const baseAlpha = ctx.globalAlpha;
+    if (ghost) {
+      ctx.globalAlpha = baseAlpha * 0.14; ctx.fillStyle = color; ctx.fill();
+      ctx.globalAlpha = baseAlpha * 0.55; ctx.strokeStyle = color; ctx.lineWidth = 1.5; ctx.stroke();
+      ctx.globalAlpha = baseAlpha;
+      return;
+    }
+    ctx.fillStyle = color; ctx.fill();
+    const g = ctx.createLinearGradient(0, py, 0, py + s);
+    g.addColorStop(0, 'rgba(255,255,255,0.38)');
+    g.addColorStop(0.45, 'rgba(255,255,255,0)');
+    g.addColorStop(1, 'rgba(0,0,0,0.2)');
+    ctx.fillStyle = g; ctx.fill();
+  }
+
+  function drawPiece(ctx, m, x, y, color, ghost) {
+    forCells(m, (r, c) => {
+      if (y + r < 0) return;
+      drawCell(ctx, (x + c) * cell, (y + r) * cell, cell, color, ghost);
+    });
+  }
+
+  function drawMini(ctx, type, cx, cy, s, dim) {
+    const m = SHAPES[type];
+    let minR = 9, maxR = -1, minC = 9, maxC = -1;
+    forCells(m, (r, c) => {
+      minR = Math.min(minR, r); maxR = Math.max(maxR, r);
+      minC = Math.min(minC, c); maxC = Math.max(maxC, c);
+    });
+    const ox = cx - (maxC - minC + 1) * s / 2, oy = cy - (maxR - minR + 1) * s / 2;
+    ctx.globalAlpha = dim ? 0.3 : 1;
+    forCells(m, (r, c) => drawCell(ctx, ox + (c - minC) * s, oy + (r - minR) * s, s, COLORS[type]));
+    ctx.globalAlpha = 1;
+  }
+
+  function setText(el, v) {
+    if (el._v !== v) { el.textContent = v; el._v = v; }
+  }
+
+  function draw() {
+    const W = COLS * cell, H = ROWS * cell;
+    bctx.clearRect(0, 0, W, H);
+
+    // 격자
+    bctx.strokeStyle = 'rgba(255,255,255,0.045)';
+    bctx.lineWidth = 1;
+    bctx.beginPath();
+    for (let x = 1; x < COLS; x++) { bctx.moveTo(x * cell + 0.5, 0); bctx.lineTo(x * cell + 0.5, H); }
+    for (let y = 1; y < ROWS; y++) { bctx.moveTo(0, y * cell + 0.5); bctx.lineTo(W, y * cell + 0.5); }
+    bctx.stroke();
+
+    // 쌓인 블록
+    for (let y = 0; y < ROWS; y++)
+      for (let x = 0; x < COLS; x++)
+        if (board[y][x]) drawCell(bctx, x * cell, y * cell, cell, COLORS[board[y][x]]);
+
+    // 지워지는 줄 번쩍임
+    if (state === 'clearing') {
+      const p = Math.min(1, clearTimer / CLEAR_TIME);
+      bctx.fillStyle = `rgba(255,255,255,${0.9 * (1 - p)})`;
+      clearRows.forEach(y => bctx.fillRect(0, y * cell, W, cell));
+    }
+
+    // 떨어질 자리(그림자) + 현재 블록
+    if (cur && (state === 'playing' || state === 'paused')) {
+      let gy = cur.y;
+      while (!collide(cur.m, cur.x, gy + 1)) gy++;
+      if (gy !== cur.y) drawPiece(bctx, cur.m, cur.x, gy, COLORS[cur.type], true);
+      drawPiece(bctx, cur.m, cur.x, cur.y, COLORS[cur.type], false);
+    }
+
+    // 보관 칸
+    hctx.clearRect(0, 0, holdW, holdH);
+    const ms = Math.min(20, Math.floor(holdW / 5));
+    if (holdType && state !== 'ready') drawMini(hctx, holdType, holdW / 2, holdH / 2, ms, !canHold);
+
+    // 다음 블록
+    nctx.clearRect(0, 0, nextW, nextH);
+    if (state !== 'ready') {
+      const slot = nextH / 3;
+      for (let i = 0; i < 3 && i < queue.length; i++) {
+        drawMini(nctx, queue[i], nextW / 2, (i + 0.5) * slot, i === 0 ? ms : Math.floor(ms * 0.8), false);
+      }
+    }
+
+    // 점수판
+    setText(hud.score, score.toLocaleString());
+    setText(hud.best, Math.max(best, score).toLocaleString());
+    setText(hud.level, String(level));
+    setText(hud.lines, String(lines));
+  }
+
+  // ===== 화면 크기 맞추기 =====
+  function setCanvas(cv, ctx, w, h) {
+    cv.width = Math.round(w * dpr); cv.height = Math.round(h * dpr);
+    cv.style.width = w + 'px'; cv.style.height = h + 'px';
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  }
+
+  function resize() {
+    dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const narrow = window.innerWidth <= 640;
+    const touch = window.matchMedia('(pointer: coarse)').matches;
+    document.body.classList.toggle('touch', touch || narrow);
+    const ctrlH = (touch || narrow) ? (narrow ? 132 : 150) : 0;
+    const sideTotal = narrow ? 92 : 300;
+    const availW = window.innerWidth - sideTotal - 24;
+    const availH = window.innerHeight - ctrlH - (narrow ? 20 : 48);
+    cell = Math.max(12, Math.min(34, Math.floor(Math.min(availW / COLS, availH / ROWS))));
+    setCanvas(boardCv, bctx, COLS * cell, ROWS * cell);
+
+    const inner = narrow ? 66 : 102;
+    holdW = inner; holdH = Math.round(inner * 0.66);
+    nextW = inner; nextH = Math.round(inner * (narrow ? 1.9 : 2));
+    setCanvas(holdCv, hctx, holdW, holdH);
+    setCanvas(nextCv, nctx, nextW, nextH);
+  }
+  window.addEventListener('resize', resize);
+
+  // ===== 메인 루프 =====
+  let last = performance.now();
+  function loop(ts) {
+    let dt = ts - last; last = ts;
+    if (dt > 100) dt = 100;
+    if (dt < 0) dt = 0;
+    if (state === 'playing') {
+      updateDAS(dt);
+      if (state === 'playing') update(dt);
+    } else if (state === 'clearing') {
+      clearTimer += dt;
+      if (clearTimer >= CLEAR_TIME) finishClear();
+    }
+    draw();
+    requestAnimationFrame(loop);
+  }
+
+  resize();
+  reset();
+  requestAnimationFrame(loop);
+})();
+</script>
+</body>
+</html>
